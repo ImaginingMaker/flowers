@@ -55,6 +55,15 @@
 .empty-garden{display:flex;align-items:center;flex-direction:column;gap:15px;padding:37px 0 5px;color:#929b80}.empty-garden p{font-family:var(--serif);font-size:24px;font-style:italic}.empty-garden small{font-size:9px}.empty-garden button{display:flex;align-items:center;gap:13px;padding:12px 0;color:#647355;font-size:9px;border-bottom:1px solid #a0a88b;margin-top:8px}
 .toast{position:absolute;left:50%;bottom:110px;transform:translate(-50%,8px);opacity:0;pointer-events:none;background:#1c2b22d9;color:#f1ecd9;border:1px solid #f9edca25;display:flex;gap:8px;align-items:center;padding:11px 16px;font-size:10px;z-index:30;transition:opacity .3s,transform .3s;white-space:nowrap}.toast.show{opacity:1;transform:translate(-50%,0)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.experience.is-christmas .sky{background:linear-gradient(180deg,#b9cfe0 0%,#dbe7ee 35%,#c9d9e3 65%,#aebfc9 100%)}
+.experience.is-christmas .sky:after{background:linear-gradient(180deg,#0a1526,#1c2d45 40%,#3a4d68 70%,#4a5a6c)}
+.experience.is-christmas .sky-glow{background:radial-gradient(ellipse at 72% 24%,#f4fbffe0,#d9e9f566 14%,transparent 48%)}
+.experience.is-christmas .celestial-body{background:#f4f7fa;box-shadow:0 0 30px 18px #e6f1fa55,0 0 100px 70px #dcebf533}
+.experience.is-christmas.night .celestial-body:after{background:#16263c}
+.experience.is-christmas .atmosphere-overlay{background:linear-gradient(180deg,#f3f8fb2e,transparent 30%,transparent 65%,#1e3344b0)}
+.experience.is-christmas.night .atmosphere-overlay{background:linear-gradient(180deg,#0814262e,transparent 35%,transparent 65%,#081426cc)}
+.experience.is-christmas .reading-sky{background:radial-gradient(ellipse at 54% 42%,#1b2c2c,#101c1f 50%,#070f12)}
+.experience.is-christmas .meadow-loader,.experience.is-christmas .meadow-fallback{background:#cfdde6;color:#63788a}
 @keyframes twinkle{50%{opacity:.25;transform:scale(.7)}}@keyframes breathe{50%{opacity:.3;transform:scaleY(.7)}}
 @media(min-width:1600px){.poetry-copy{left:24%;top:21%}.specimen-poetry .poetry-copy{top:32%}.poetry-copy h1{font-size:90px}.specimen-poetry .poetry-copy h1{font-size:110px}}
 @media(max-width:1050px){.margin-note{max-width:125px;font-size:6px;line-height:1.9}.poetry-copy{left:20%;width:75%}.specimen-poetry .poetry-copy{left:13%;width:84%}.frame-line{opacity:.2}.header-actions{gap:9px}.poetry-copy p{font-size:15px}}

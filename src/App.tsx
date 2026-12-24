@@ -1,11 +1,12 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorInfo, ReactNode, RefObject } from 'react'
 import { useGesture } from '@use-gesture/react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Grid2X2, Heart, RotateCw, Volume2, VolumeX, X } from 'lucide-react'
-import { flowers } from './data'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Flower2, Grid2X2, Heart, RotateCw, TreePine, X } from 'lucide-react'
+import { allSpecimens, flowers, trees } from './data'
+import type { Mode, SpecimenId } from './data'
 import PoetryOverlay from './PoetryOverlay'
 import FlowerIllustration from './FlowerIllustration'
-import { createAmbience } from './ambient'
+import { homeCopy } from './poetry'
 
 const MeadowScene = lazy(() => import('./MeadowScene'))
 type Panel = 'collection' | 'garden' | null
@@ -13,7 +14,7 @@ type Panel = 'collection' | 'garden' | null
 function loadFavorites(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem('hanakotoba-garden') || '[]')
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && flowers.some(f => f.id === id)) : []
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && allSpecimens.some(f => f.id === id)) : []
   } catch { return [] }
 }
 
@@ -42,30 +43,33 @@ function useFocusTrap(ref: RefObject<HTMLDivElement | null>, close: () => void) 
   }, [close, ref])
 }
 
-function Collection({ panel, favorites, close, select }: { panel: Exclude<Panel, null>; favorites: string[]; close: () => void; select: (index: number) => void }) {
+function Collection({ panel, mode, favorites, close, select }: { panel: Exclude<Panel, null>; mode: Mode; favorites: string[]; close: () => void; select: (id: SpecimenId) => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useFocusTrap(ref, close)
-  const list = flowers.map((f, index) => ({ ...f, index })).filter(f => panel !== 'garden' || favorites.includes(f.id))
+  const source = panel === 'garden' ? allSpecimens : mode === 'tree' ? trees : flowers
+  const list = source.filter(f => panel !== 'garden' || favorites.includes(f.id))
+  const heading = panel === 'garden' ? 'Things you love.' : mode === 'tree' ? 'Which tree shall we visit?' : 'Where shall we wander?'
+  const hint = panel === 'garden' ? '喜欢的花与树，随时为你盛开。收藏保存在这台设备上。' : mode === 'tree' ? '选一棵圣诞树，慢慢停留。' : '选一朵花，慢慢停留。'
   return <div className="panel-layer" onClick={e => { if (e.currentTarget === e.target) close() }}>
     <div className="collection-panel" ref={ref} role="dialog" aria-modal="true" aria-labelledby="collection-title">
       <button className="close-button" onClick={close} aria-label="关闭花园"><X size={18} /></button>
       <span className="micro-label">A LITTLE COLLECTION</span>
-      <h2 id="collection-title">{panel === 'garden' ? 'Things you love.' : 'Where shall we wander?'}</h2>
-      <p>{panel === 'garden' ? '喜欢的花，随时为你盛开。收藏保存在这台设备上。' : '选一朵花，慢慢停留。'}</p>
-      {list.length > 0 ? <div className="collection-list">{list.map(f => <button key={f.id} onClick={() => { select(f.index); close() }}>
+      <h2 id="collection-title">{heading}</h2>
+      <p>{hint}</p>
+      {list.length > 0 ? <div className="collection-list">{list.map(f => <button key={f.id} onClick={() => { select(f.id); close() }}>
         <FlowerIllustration id={f.id} /><span><strong>{f.en}</strong><small>{f.name} · {f.meaning}</small></span><ArrowRight size={16} />
-      </button>)}</div> : <div className="empty-garden"><Heart size={30} strokeWidth={1} /><p>A little space for love.</p><small>点击花名旁的爱心，留下一朵喜欢的花。</small><button onClick={close}>Back to the flowers <ArrowRight size={14} /></button></div>}
+      </button>)}</div> : <div className="empty-garden"><Heart size={30} strokeWidth={1} /><p>A little space for love.</p><small>点击名字旁的爱心，留下一份喜欢。</small><button onClick={close}>{mode === 'tree' ? 'Back to the trees' : 'Back to the flowers'} <ArrowRight size={14} /></button></div>}
     </div>
   </div>
 }
 
 export default function App() {
-  const [index, setIndex] = useState(0)
+  const [mode, setMode] = useState<Mode>('tree')
+  const [indices, setIndices] = useState<Record<Mode, number>>({ tree: 0, flower: 0 })
   const [night, setNight] = useState(false)
   const [reading, setReading] = useState(false)
   const [bloomReplay, setBloomReplay] = useState(0)
   const [panel, setPanel] = useState<Panel>(null)
-  const [sound, setSound] = useState(false)
   const [visible, setVisible] = useState(!document.hidden)
   const [reduced, setReduced] = useState(matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [favorites, setFavorites] = useState(loadFavorites)
@@ -76,10 +80,32 @@ export default function App() {
   const stage = useRef<HTMLDivElement>(null)
   const pointer = useRef({ x: 0, y: 0 })
   const wheelIntent = useRef({ x: 0, y: 0 })
-  const ambience = useRef<ReturnType<typeof createAmbience> | null>(null)
-  const flower = flowers[index], saved = favorites.includes(flower.id)
-  const choose = useCallback((value: number) => { if (!reading) setIndex((value + flowers.length) % flowers.length) }, [reading])
-  const step = useCallback((direction: number) => { if (!reading) setIndex(current => (current + direction + flowers.length) % flowers.length) }, [reading])
+  const list = mode === 'tree' ? trees : flowers
+  const index = Math.min(indices[mode], list.length - 1)
+  const specimen = list[index], saved = favorites.includes(specimen.id)
+  const tree = mode === 'tree'
+  const copy = homeCopy[mode]
+  const step = useCallback((direction: number) => {
+    if (!reading) setIndices(current => ({ ...current, [mode]: (current[mode] + direction + list.length) % list.length }))
+  }, [reading, mode, list.length])
+  const selectSpecimen = useCallback((id: SpecimenId) => {
+    const treeIndex = trees.findIndex(item => item.id === id)
+    if (treeIndex >= 0) {
+      setMode('tree')
+      setIndices(current => ({ ...current, tree: treeIndex }))
+    } else {
+      const flowerIndex = flowers.findIndex(item => item.id === id)
+      if (flowerIndex >= 0) {
+        setMode('flower')
+        setIndices(current => ({ ...current, flower: flowerIndex }))
+      }
+    }
+    setReading(false)
+  }, [])
+  const toggleMode = useCallback(() => {
+    setReading(false)
+    setMode(current => current === 'tree' ? 'flower' : 'tree')
+  }, [])
   const closePanel = useCallback(() => setPanel(null), [])
   const onReady = useCallback(() => setReady(true), [])
   const onLost = useCallback(() => { setFailed(true); setReady(false) }, [])
@@ -121,11 +147,9 @@ export default function App() {
     return () => { document.removeEventListener('visibilitychange', visibility); query.removeEventListener('change', preference) }
   }, [])
   useEffect(() => {
-    if (sound && visible && !panel) void ambience.current?.resume()
-    else void ambience.current?.pause()
-  }, [sound, visible, panel])
-  useEffect(() => { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', reading ? '#101713' : night ? '#1b283e' : '#eec6a1') }, [night, reading])
-  useEffect(() => () => ambience.current?.dispose(), [])
+    const color = reading ? '#101713' : tree ? (night ? '#152238' : '#c9d9e5') : night ? '#1b283e' : '#eec6a1'
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color)
+  }, [tree, night, reading])
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(''), 2400)
@@ -149,56 +173,48 @@ export default function App() {
     return () => window.removeEventListener('keydown', key)
   }, [panel, reading, step, changeTime])
   function saveFlower() {
-    const next = saved ? favorites.filter(id => id !== flower.id) : [...favorites, flower.id]
+    const next = saved ? favorites.filter(id => id !== specimen.id) : [...favorites, specimen.id]
     setFavorites(next)
     try { localStorage.setItem('hanakotoba-garden', JSON.stringify(next)); setToast(saved ? '已移出收藏。' : 'A little moment, kept.') }
     catch { setToast('已收藏到本次会话，浏览器暂时无法保存。') }
   }
-  async function toggleSound() {
-    try {
-      if (!ambience.current) ambience.current = createAmbience()
-      if (sound) await ambience.current.pause()
-      else await ambience.current.resume()
-      setSound(!sound)
-    } catch { setToast('暂时无法播放声音，请稍后再试。') }
-  }
   const retry = () => { setFailed(false); setReady(false); setSceneKey(value => value + 1) }
-  const fallback = <div className="meadow-fallback"><FlowerIllustration id={flower.id} /><p>The flowers will be back.</p><button onClick={retry}>Try again <ArrowRight size={14} /></button></div>
+  const fallback = <div className="meadow-fallback"><FlowerIllustration id={specimen.id} /><p>{tree ? 'The trees will be back.' : 'The flowers will be back.'}</p><button onClick={retry}>Try again <ArrowRight size={14} /></button></div>
 
-  return <main className={`experience ${night ? 'night' : 'day'} ${reading ? 'is-reading' : ''}`} data-mode={night ? 'night' : 'day'} data-flower={flower.id} data-view={reading ? 'text' : 'home'}>
+  return <main className={`experience ${night ? 'night' : 'day'} ${reading ? 'is-reading' : ''} ${tree ? 'is-christmas' : ''}`} data-mode={night ? 'night' : 'day'} data-kind={mode} data-flower={specimen.id} data-view={reading ? 'text' : 'home'}>
     <div className="sky"><div className="sky-glow" /><div className="celestial-body" /><div className="stars">{Array.from({ length: 36 }, (_, i) => <i key={i} style={{ left: `${(i * 73.17) % 100}%`, top: `${(i * 17.33) % 47}%`, animationDelay: `${i * .17}s` }} />)}</div><div className="reading-sky" /></div>
-    <div className="meadow-stage" ref={stage} role="img" aria-label={reading ? `${flower.name}花朵与英文描述动画。下滑返回主页。` : `${flower.name}花海。上滑展示英文描述，左右切换花朵，下滑切换昼夜。`}>
+    <div className="meadow-stage" ref={stage} role="img" aria-label={reading ? `${specimen.name}与英文描述动画。下滑返回主页。` : tree ? `${specimen.name}与冬日雪景。上滑展示英文描述，左右切换，下滑切换昼夜。` : `${specimen.name}花海。上滑展示英文描述，左右切换花朵，下滑切换昼夜。`}>
       {!ready && !failed && <div className="meadow-loader"><span className="loading-stem" /><span>A little moment.</span></div>}
       {failed ? fallback : <SceneBoundary key={sceneKey} onError={onLost} fallback={fallback}><Suspense fallback={null}>
-        <MeadowScene flower={flower.id} night={night} motion={!reduced} active={visible && !panel}
+        <MeadowScene flower={specimen.id} night={night} motion={!reduced} active={visible && !panel}
           reading={reading} bloomReplay={bloomReplay} pointer={pointer} onReady={onReady} onLost={onLost} />
       </Suspense></SceneBoundary>}
     </div>
     <div className="atmosphere-overlay" />
     <header className="editorial-header">
-      {reading ? <span className="edition-number">NO. {String(index + 1).padStart(3, '0')}</span> : <button className="edition-number" onClick={() => setPanel('collection')} aria-label="选择花朵">NO. {String(index + 1).padStart(3, '0')}</button>}
-      <button className="wordmark" onClick={() => setReading(false)} aria-label="回到花海">HANAKOTOBA<span>A LITTLE WORLD OF FLOWERS</span></button>
+      {reading ? <span className="edition-number">NO. {String(index + 1).padStart(3, '0')}</span> : <button className="edition-number" onClick={() => setPanel('collection')} aria-label={tree ? '选择圣诞树' : '选择花朵'}>NO. {String(index + 1).padStart(3, '0')}</button>}
+      <button className="wordmark" onClick={() => setReading(false)} aria-label={tree ? '回到雪林' : '回到花海'}>HANAKOTOBA<span>{copy.wordmark}</span></button>
       <div className="header-actions">
-        {!reading && <><button className="quiet-icon collection-trigger" onClick={() => setPanel('collection')} aria-label="选择花海"><Grid2X2 size={15} strokeWidth={1.2} /></button>
+        {!reading && <><button className="quiet-icon collection-trigger" onClick={() => setPanel('collection')} aria-label={tree ? '选择圣诞树' : '选择花海'}><Grid2X2 size={15} strokeWidth={1.2} /></button>
         <button className="quiet-icon" onClick={() => setPanel('garden')} aria-label="我的花园"><Heart size={15} strokeWidth={1.2} />{favorites.length > 0 && <i />}</button></>}
-        <button className="quiet-icon" onClick={toggleSound} aria-label={sound ? '关闭环境声音' : '开启环境声音'} aria-pressed={sound}>{sound ? <Volume2 size={15} strokeWidth={1.2} /> : <VolumeX size={15} strokeWidth={1.2} />}</button>
+        <button className="quiet-icon mode-toggle" onClick={toggleMode} aria-label={tree ? '切换到花朵模式' : '切换到圣诞树模式'} title={tree ? '切换到花朵模式' : '切换到圣诞树模式'}>{tree ? <Flower2 size={15} strokeWidth={1.2} /> : <TreePine size={15} strokeWidth={1.2} />}</button>
       </div>
     </header>
-    <PoetryOverlay reading={reading} flowerIndex={index} night={night} reduced={reduced} />
+    <PoetryOverlay reading={reading} flowerId={specimen.id} mode={mode} night={night} reduced={reduced} />
     <div className="frame-line left-frame" /><div className="frame-line right-frame" />
     <footer className="editorial-footer">
-      <div className="specimen-label"><span className="micro-label">{reading ? 'BOTANICAL NOTES' : 'FIELD NOTES'}</span><div><strong>{flower.en}</strong><button className={`favorite-mark ${saved ? 'saved' : ''}`} onClick={saveFlower} aria-label={saved ? `取消收藏${flower.name}` : `收藏${flower.name}`} aria-pressed={saved}><Heart size={14} strokeWidth={1.1} fill={saved ? 'currentColor' : 'none'} /></button></div><em>{flower.latin}</em></div>
+      <div className="specimen-label"><span className="micro-label">{tree ? 'WINTER NOTES' : reading ? 'BOTANICAL NOTES' : 'FIELD NOTES'}</span><div><strong>{specimen.en}</strong><button className={`favorite-mark ${saved ? 'saved' : ''}`} onClick={saveFlower} aria-label={saved ? `取消收藏${specimen.name}` : `收藏${specimen.name}`} aria-pressed={saved}><Heart size={14} strokeWidth={1.1} fill={saved ? 'currentColor' : 'none'} /></button></div><em>{specimen.latin}</em></div>
       <div className="footer-center">
-        {reading ? <button className="text-control bloom-control" onClick={() => setBloomReplay(value => value + 1)} aria-label="重播花朵盛开动画"><RotateCw size={12} strokeWidth={1.2} />Bloom again</button> : <span className="slow-note">NO HURRY. JUST HERE.</span>}
-        {reading ? <button className="text-control home-control" onClick={() => setReading(false)} aria-label="返回主页">Back to the meadow<ArrowDown size={12} strokeWidth={1.2} /></button> : <button className="text-control view-control" onClick={() => setReading(true)} aria-label="展示英文描述">A closer look<ArrowUp size={12} strokeWidth={1.2} /></button>}
+        {reading ? <button className="text-control bloom-control" onClick={() => setBloomReplay(value => value + 1)} aria-label={tree ? '重播圣诞树生长动画' : '重播花朵盛开动画'}><RotateCw size={12} strokeWidth={1.2} />{tree ? 'Glow again' : 'Bloom again'}</button> : <span className="slow-note">NO HURRY. JUST HERE.</span>}
+        {reading ? <button className="text-control home-control" onClick={() => setReading(false)} aria-label="返回主页">{tree ? 'Back to the grove' : 'Back to the meadow'}<ArrowDown size={12} strokeWidth={1.2} /></button> : <button className="text-control view-control" onClick={() => setReading(true)} aria-label="展示英文描述">A closer look<ArrowUp size={12} strokeWidth={1.2} /></button>}
       </div>
       {!reading ? <div className="footer-right">
         <div className="mood-control"><button className={!night ? 'selected' : ''} onClick={() => setNight(false)} aria-label="切换到白天">DAY</button><span>/</span><button className={night ? 'selected' : ''} onClick={() => setNight(true)} aria-label="切换到夜晚">NIGHT</button></div>
-        <div className="flower-navigation"><button onClick={() => step(-1)} aria-label="上一朵花"><ArrowLeft size={14} strokeWidth={1.1} /></button><span>{String(index + 1).padStart(2, '0')} — 04</span><button onClick={() => step(1)} aria-label="下一朵花"><ArrowRight size={14} strokeWidth={1.1} /></button></div>
+        <div className="flower-navigation"><button onClick={() => step(-1)} aria-label={tree ? '上一棵圣诞树' : '上一朵花'}><ArrowLeft size={14} strokeWidth={1.1} /></button><span>{String(index + 1).padStart(2, '0')} — {String(list.length).padStart(2, '0')}</span><button onClick={() => step(1)} aria-label={tree ? '下一棵圣诞树' : '下一朵花'}><ArrowRight size={14} strokeWidth={1.1} /></button></div>
       </div> : <span className="specimen-ending micro-label">JUST THIS MOMENT.</span>}
     </footer>
-    {panel && <Collection panel={panel} favorites={favorites} close={closePanel} select={choose} />}
+    {panel && <Collection panel={panel} mode={mode} favorites={favorites} close={closePanel} select={selectSpecimen} />}
     <div className={`toast ${toast ? 'show' : ''}`} role="status"><Check size={13} />{toast}</div>
-    <span className="sr-only" aria-live="polite">{flower.name}，{night ? '月夜' : '日光'}。{reading ? '英文描述，下滑返回主页。' : '主页花海。'}</span>
+    <span className="sr-only" aria-live="polite">{specimen.name}，{night ? '月夜' : '日光'}。{reading ? '英文描述，下滑返回主页。' : tree ? '圣诞树模式主页。' : '主页花海。'}</span>
   </main>
 }

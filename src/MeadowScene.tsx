@@ -2,25 +2,31 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { FlowerId } from './data'
+import type { SpecimenId } from './data'
+import { isTreeId } from './data'
 import { grassGeometry, meadowFlower, seededRandom, terrainHeight } from './meadowGeometry'
 import { windMaterial } from './meadowMaterial'
 
 export interface MeadowProps {
-  flower: FlowerId; night: boolean; motion: boolean; active: boolean; reading: boolean
+  flower: SpecimenId; night: boolean; motion: boolean; active: boolean; reading: boolean
   bloomReplay: number
   pointer: React.RefObject<{ x: number; y: number }>
   onReady: () => void; onLost: () => void
 }
 
-type Environment = { time: number; night: number; reveal: number; wind: number; detailBloom: number; context: number }
+type Environment = {
+  time: number; night: number; reveal: number; wind: number; detailBloom: number; context: number
+  christmas: number
+  fogDay: THREE.Color; fogNight: THREE.Color
+}
 
 function FlowerInstances({ id, palette, distant, count, env }: {
-  id: FlowerId; palette: number; distant: boolean; count: number; env: React.RefObject<Environment>
+  id: SpecimenId; palette: number; distant: boolean; count: number; env: React.RefObject<Environment>
 }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   const { size } = useThree()
   const aspect = size.width / size.height
+  const tree = isTreeId(id)
   const geometry = useMemo(() => meadowFlower(id, palette, distant), [id, palette, distant])
   const material = useMemo(() => windMaterial(), [])
   useLayoutEffect(() => {
@@ -28,21 +34,22 @@ function FlowerInstances({ id, palette, distant, count, env }: {
     const random = seededRandom(431 + palette * 712 + (distant ? 91 : 0))
     const dummy = new THREE.Object3D()
     for (let i = 0; i < count; i++) {
-      const z = distant ? -12 - random() * 51 : 6.2 - random() * 18
+      const z = distant ? -12 - random() * 51 : tree ? 4.6 - random() * 17 : 6.2 - random() * 18
       const half = Math.min(38, Math.max(3, (8 - z) * .43 * aspect + 1.2))
       let x = (random() * 2 - 1) * half
       const path = Math.sin(z * .075) * 1.8
-      if (Math.abs(x - path) < .45) x += x > path ? .8 : -.8
+      const clearance = tree && !distant ? 1.7 : .45
+      if (Math.abs(x - path) < clearance) x += x > path ? clearance + .6 : -(clearance + .6)
       dummy.position.set(x, terrainHeight(x, z), z)
-      dummy.rotation.set((random() - .5) * .12, random() * Math.PI * 2, (random() - .5) * .2)
-      const scale = .6 + random() * .53
+      dummy.rotation.set((random() - .5) * (tree ? .05 : .12), random() * Math.PI * 2, (random() - .5) * (tree ? .08 : .2))
+      const scale = tree ? .78 + random() * .52 : .6 + random() * .53
       dummy.scale.setScalar(scale)
       dummy.updateMatrix()
       ref.current.setMatrixAt(i, dummy.matrix)
     }
     ref.current.instanceMatrix.needsUpdate = true
     ref.current.computeBoundingSphere()
-  }, [count, aspect, distant, palette, geometry])
+  }, [count, aspect, distant, palette, geometry, tree])
   useEffect(() => () => geometry.dispose(), [geometry])
   useEffect(() => () => material.dispose(), [material])
   useFrame(() => {
@@ -51,14 +58,19 @@ function FlowerInstances({ id, palette, distant, count, env }: {
     material.uniforms.uReveal.value = env.current.reveal
     material.uniforms.uWind.value = env.current.wind
     material.uniforms.uVisibility.value = env.current.context
+    material.uniforms.uSway.value = tree ? .14 : 1
+    material.uniforms.uFogDay.value.copy(env.current.fogDay)
+    material.uniforms.uFogNight.value.copy(env.current.fogNight)
   })
   return <instancedMesh ref={ref} args={[geometry, material, count]} frustumCulled={false} />
 }
 
-function FeaturedFlower({ id, env }: { id: FlowerId; env: React.RefObject<Environment> }) {
+function FeaturedFlower({ id, env }: { id: SpecimenId; env: React.RefObject<Environment> }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   const { size } = useThree()
-  const scale = 1.1 * Math.min(1.75, Math.max(1, size.width / size.height))
+  const aspect = size.width / size.height
+  const tree = isTreeId(id)
+  const scale = tree ? Math.min(1.2, Math.max(.9, aspect * .86)) : 1.1 * Math.min(1.75, Math.max(1, aspect))
   const geometry = useMemo(() => meadowFlower(id, 0, false, true), [id])
   const material = useMemo(() => windMaterial(), [])
   useLayoutEffect(() => {
@@ -78,8 +90,11 @@ function FeaturedFlower({ id, env }: { id: FlowerId; env: React.RefObject<Enviro
     material.uniforms.uWind.value = env.current.wind
     material.uniforms.uReveal.value = env.current.detailBloom
     material.uniforms.uVisibility.value = 1 - env.current.context
+    material.uniforms.uSway.value = tree ? .14 : 1
     material.uniforms.uFogStrength.value = .15 + env.current.context * .85
     material.uniforms.uExposure.value = THREE.MathUtils.lerp(.58 + env.current.night * .32, 1, env.current.context)
+    material.uniforms.uFogDay.value.copy(env.current.fogDay)
+    material.uniforms.uFogNight.value.copy(env.current.fogNight)
   })
   return <instancedMesh ref={ref} args={[geometry, material, 1]} frustumCulled={false} />
 }
@@ -107,13 +122,18 @@ function Grass({ env, low }: { env: React.RefObject<Environment>; low: boolean }
     material.uniforms.uTime.value = env.current.time
     material.uniforms.uNight.value = env.current.night
     material.uniforms.uWind.value = env.current.wind
-    material.uniforms.uVisibility.value = env.current.context
+    material.uniforms.uVisibility.value = env.current.context * (1 - env.current.christmas)
+    material.uniforms.uWinter.value = env.current.christmas
+    material.uniforms.uFogDay.value.copy(env.current.fogDay)
+    material.uniforms.uFogNight.value.copy(env.current.fogNight)
   })
   return <instancedMesh ref={ref} args={[geometry, material, count]} frustumCulled={false} />
 }
 
 function Landscape({ env }: { env: React.RefObject<Environment> }) {
   const ground = useRef<THREE.MeshLambertMaterial>(null)
+  const snow = useRef<THREE.MeshLambertMaterial>(null)
+  const snowMesh = useRef<THREE.Mesh>(null)
   const hills = useRef<THREE.Group>(null)
   const clouds = useRef<THREE.Mesh>(null)
   const terrain = useMemo(() => {
@@ -128,6 +148,24 @@ function Landscape({ env }: { env: React.RefObject<Environment> }) {
       const color = new THREE.Color('#8f9b5b').lerp(new THREE.Color('#d4bd88'), 1 - THREE.MathUtils.smoothstep(path, .22, .88))
       const patch = Math.sin(x * .8) * Math.cos(z * .5) * .035
       color.offsetHSL(0, 0, patch)
+      colors.push(color.r, color.g, color.b)
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    geo.computeVertexNormals()
+    return geo
+  }, [])
+  const snowTerrain = useMemo(() => {
+    const geo = new THREE.PlaneGeometry(100, 100, 64, 64)
+    geo.rotateX(-Math.PI / 2)
+    geo.translate(0, 0, -35)
+    const pos = geo.getAttribute('position'), colors: number[] = []
+    const base = new THREE.Color('#e7eef2'), pathColor = new THREE.Color('#f7fafb'), shade = new THREE.Color('#c9d8e2')
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i)
+      pos.setY(i, terrainHeight(x, z) + .04)
+      const path = Math.abs(x - Math.sin(z * .075) * 1.8)
+      const color = base.clone().lerp(pathColor, 1 - THREE.MathUtils.smoothstep(path, .25, 1.1))
+      color.lerp(shade, (Math.sin(x * .7 + z * .3) * .5 + .5) * .22)
       colors.push(color.r, color.g, color.b)
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
@@ -153,25 +191,43 @@ function Landscape({ env }: { env: React.RefObject<Environment> }) {
   const nightGround = useMemo(() => new THREE.Color('#3e5370'), [])
   const dayHill = useMemo(() => ['#97a172', '#abb081', '#bec398', '#a5b498'].map(c => new THREE.Color(c)), [])
   const nightHill = useMemo(() => new THREE.Color('#3b5261'), [])
-  useEffect(() => () => { terrain.dispose(); cloudGeometry.dispose() }, [terrain, cloudGeometry])
+  const snowHill = useMemo(() => ['#dde7ed', '#e6eef2', '#eef4f7', '#d9e4eb'].map(c => new THREE.Color(c)), [])
+  const snowNightHill = useMemo(() => new THREE.Color('#33475c'), [])
+  const snowDay = useMemo(() => new THREE.Color('#ffffff'), [])
+  const snowNight = useMemo(() => new THREE.Color('#6f87a3'), [])
+  const cloudWarm = useMemo(() => new THREE.Color('#fff3dc'), [])
+  const cloudCool = useMemo(() => new THREE.Color('#eef4f8'), [])
+  const tempHill = useMemo(() => new THREE.Color(), [])
+  const tempNightHill = useMemo(() => new THREE.Color(), [])
+  useEffect(() => () => { terrain.dispose(); snowTerrain.dispose(); cloudGeometry.dispose() }, [terrain, snowTerrain, cloudGeometry])
   useFrame(() => {
+    const night = env.current.night, chr = env.current.christmas, ctx = env.current.context
     if (ground.current) {
-      ground.current.color.copy(dayGround).lerp(nightGround, env.current.night)
-      ground.current.opacity = env.current.context
+      ground.current.color.copy(dayGround).lerp(nightGround, night)
+      ground.current.opacity = ctx
+    }
+    if (snow.current && snowMesh.current) {
+      snowMesh.current.visible = chr > .01
+      snow.current.opacity = chr * ctx
+      snow.current.color.copy(snowDay).lerp(snowNight, night)
     }
     hills.current?.children.forEach((hill, i) => {
       const material = (hill as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>).material
-      material.color.copy(dayHill[i]).lerp(nightHill, env.current.night)
-      material.opacity = env.current.context
+      tempNightHill.copy(nightHill).lerp(snowNightHill, chr)
+      tempHill.copy(dayHill[i]).lerp(snowHill[i], chr).lerp(tempNightHill, night)
+      material.color.copy(tempHill)
+      material.opacity = ctx
     })
     if (clouds.current) {
       const mat = clouds.current.material as THREE.MeshBasicMaterial
-      mat.opacity = (.5 * (1 - env.current.night) + .07) * env.current.context
+      mat.color.copy(cloudWarm).lerp(cloudCool, chr)
+      mat.opacity = (.5 * (1 - night) + .07 + chr * .06) * ctx
       clouds.current.position.x = Math.sin(env.current.time * .018) * 1.3
     }
   })
   return <>
     <mesh geometry={terrain}><meshLambertMaterial ref={ground} vertexColors transparent depthWrite={false} /></mesh>
+    <mesh ref={snowMesh} geometry={snowTerrain} visible={false}><meshLambertMaterial ref={snow} vertexColors transparent depthWrite={false} opacity={0} /></mesh>
     <group ref={hills}>
       {[[-25, -2, -52, 30, 10, 18], [27, -3, -60, 34, 12, 21], [-10, -3, -73, 40, 15, 24], [29, -2, -83, 44, 18, 26]].map((p, i) =>
         <mesh key={i} position={p.slice(0, 3) as [number, number, number]} scale={p.slice(3) as [number, number, number]}>
@@ -217,11 +273,59 @@ function FloatingLights({ env }: { env: React.RefObject<Environment> }) {
   return <points ref={ref} geometry={geometry} material={material} frustumCulled={false} />
 }
 
+function Snowfall({ env }: { env: React.RefObject<Environment> }) {
+  const ref = useRef<THREE.Points>(null)
+  const geometry = useMemo(() => {
+    const random = seededRandom(8821), positions = new Float32Array(520 * 3), seeds = new Float32Array(520 * 2)
+    for (let i = 0; i < 520; i++) {
+      positions[i * 3] = (random() - .5) * 34
+      positions[i * 3 + 1] = random() * 12
+      positions[i * 3 + 2] = 8 - random() * 42
+      seeds[i * 2] = random()
+      seeds[i * 2 + 1] = random()
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 2))
+    return geo
+  }, [])
+  const material = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uTime: { value: 0 }, uAmount: { value: 0 }, uNight: { value: 0 } },
+    vertexShader: `attribute vec2 aSeed; uniform float uTime; varying float vAlpha; void main(){
+      vec3 p=position;
+      p.y=mod(p.y-uTime*(1.2+aSeed.x*1.1),12.)+.1;
+      p.x+=sin(uTime*(.3+aSeed.y*.4)+p.z*.35+aSeed.x*6.28)*1.1;
+      p.z+=cos(uTime*.25+p.x*.3)*.5;
+      vec4 mv=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*mv;
+      gl_PointSize=clamp((8.+aSeed.y*7.)*(2.4/-mv.z),1.,5.5);
+      vAlpha=.45+.55*aSeed.y;
+    }`,
+    fragmentShader: `uniform float uAmount; uniform float uNight; varying float vAlpha; void main(){
+      float d=length(gl_PointCoord-.5); float a=smoothstep(.5,.08,d)*vAlpha*uAmount*mix(.9,.6,uNight);
+      if(a<.01) discard;
+      gl_FragColor=vec4(mix(vec3(1.,.995,.97),vec3(.84,.92,1.),uNight),a);
+    }`,
+  }), [])
+  useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
+  useFrame(() => {
+    material.uniforms.uTime.value = env.current.time
+    material.uniforms.uAmount.value = env.current.christmas
+    material.uniforms.uNight.value = env.current.night
+    if (ref.current) ref.current.visible = env.current.christmas > .01
+  })
+  return <points ref={ref} geometry={geometry} material={material} frustumCulled={false} />
+}
+
 function World(props: MeadowProps) {
   const { camera, gl, size, setDpr, invalidate } = useThree()
   const [displayed, setDisplayed] = useState(props.flower)
   const [low, setLow] = useState(false)
-  const env = useRef<Environment>({ time: 0, night: props.night ? 1 : 0, reveal: 0, wind: 1, detailBloom: 1, context: 1 })
+  const env = useRef<Environment>({
+    time: 0, night: props.night ? 1 : 0, reveal: 0, wind: 1, detailBloom: 1, context: 1,
+    christmas: isTreeId(props.flower) ? 1 : 0,
+    fogDay: new THREE.Color('#eec6a1'), fogNight: new THREE.Color('#253346'),
+  })
   const landscapeGroup = useRef<THREE.Group>(null)
   const specimenGroup = useRef<THREE.Group>(null)
   const bloomElapsed = useRef(0)
@@ -233,11 +337,19 @@ function World(props: MeadowProps) {
   const targetLook = useMemo(() => new THREE.Vector3(), [])
   const dayFog = useMemo(() => new THREE.Color('#eec6a1'), [])
   const nightFog = useMemo(() => new THREE.Color('#253346'), [])
+  const winterDayFog = useMemo(() => new THREE.Color('#d3e0e8'), [])
+  const winterNightFog = useMemo(() => new THREE.Color('#1c2c42'), [])
+  const tempFogDay = useMemo(() => new THREE.Color(), [])
+  const tempFogNight = useMemo(() => new THREE.Color(), [])
   const daySun = useMemo(() => new THREE.Color('#ffefd6'), [])
+  const winterSun = useMemo(() => new THREE.Color('#e8f2ff'), [])
   const nightSun = useMemo(() => new THREE.Color('#b7caed'), [])
+  const ambientDay = useMemo(() => new THREE.Color('#fff0dd'), [])
+  const ambientWinter = useMemo(() => new THREE.Color('#e8f1fa'), [])
   const mobile = size.width < 700
-  const farCount = low ? 160 : mobile ? 250 : 360
-  const nearCount = low ? 27 : mobile ? 45 : 65
+  const tree = isTreeId(displayed)
+  const farCount = tree ? (low ? 60 : mobile ? 95 : 140) : low ? 160 : mobile ? 250 : 360
+  const nearCount = tree ? (low ? 12 : mobile ? 18 : 26) : low ? 27 : mobile ? 45 : 65
   useEffect(() => {
     const canvas = gl.domElement
     const lost = (event: Event) => { event.preventDefault(); props.onLost() }
@@ -266,14 +378,25 @@ function World(props: MeadowProps) {
     if (landscapeGroup.current) landscapeGroup.current.visible = env.current.context > .005
     if (specimenGroup.current) specimenGroup.current.visible = env.current.context < .995
     env.current.night = props.motion ? THREE.MathUtils.damp(env.current.night, props.night ? 1 : 0, 2.8, dt) : props.night ? 1 : 0
+    env.current.christmas = props.motion ? THREE.MathUtils.damp(env.current.christmas, tree ? 1 : 0, 2.4, dt) : tree ? 1 : 0
     const target = displayed === props.flower ? 1 : 0
     env.current.reveal = props.motion ? THREE.MathUtils.damp(env.current.reveal, target, 7, dt) : target
     if (target === 0 && env.current.reveal < .025) setDisplayed(props.flower)
-    const night = env.current.night
-    fog.color.copy(dayFog).lerp(nightFog, night)
+    const night = env.current.night, chr = env.current.christmas
+    tempFogDay.copy(dayFog).lerp(winterDayFog, chr)
+    tempFogNight.copy(nightFog).lerp(winterNightFog, chr)
+    env.current.fogDay.copy(tempFogDay)
+    env.current.fogNight.copy(tempFogNight)
+    fog.color.copy(tempFogDay).lerp(tempFogNight, night)
     state.scene.fog = fog
-    if (sun.current) { sun.current.intensity = 1.5 - night * .9; sun.current.color.copy(daySun).lerp(nightSun, night) }
-    if (ambient.current) ambient.current.intensity = 1.1 - night * .45
+    if (sun.current) {
+      sun.current.intensity = 1.5 - night * .9
+      sun.current.color.copy(daySun).lerp(winterSun, chr * .65).lerp(nightSun, night)
+    }
+    if (ambient.current) {
+      ambient.current.intensity = 1.1 - night * .45
+      ambient.current.color.copy(ambientDay).lerp(ambientWinter, chr * .6)
+    }
     const drift = props.motion ? Math.sin(env.current.time * .11) * .13 : 0
     const follow = props.motion ? 1 - Math.exp(-dt * 3) : 1
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, props.reading ? 0 : props.pointer.current.x * .4 + drift, follow)
@@ -312,6 +435,7 @@ function World(props: MeadowProps) {
       </group>)}
     </group>
     <group ref={specimenGroup} visible={false}><FeaturedFlower id={displayed} env={env} /></group>
+    <Snowfall env={env} />
     <FloatingLights env={env} />
   </>
 }

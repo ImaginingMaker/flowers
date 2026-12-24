@@ -22,6 +22,9 @@ export function completeBloomAttributes(geometry: THREE.BufferGeometry) {
     geometry.setAttribute('aBudNormal', geometry.getAttribute('normal').clone())
     geometry.setAttribute('aPetal', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count).fill(-1), 1))
   }
+  if (!geometry.getAttribute('aGlow')) {
+    geometry.setAttribute('aGlow', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1))
+  }
   return geometry
 }
 
